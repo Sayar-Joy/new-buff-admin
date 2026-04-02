@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { db } from "@/lib/firebase";
+import { db, auth } from "@/lib/firebase";
 import {
   collection,
   doc,
@@ -14,7 +14,8 @@ import {
   query,
   orderBy,
 } from "firebase/firestore";
-import { Bell, Copy, Save, Trash2, Send } from "lucide-react";
+import { signInWithEmailAndPassword, onAuthStateChanged, signOut, User } from "firebase/auth";
+import { Bell, Copy, Save, Trash2, Send, LogOut } from "lucide-react";
 
 type Notification = {
   id: string;
@@ -24,6 +25,11 @@ type Notification = {
 };
 
 export default function AdminDashboard() {
+  const [user, setUser] = useState<User | null>(null);
+  const [loadingAuth, setLoadingAuth] = useState(true);
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+
   const [viberLink, setViberLink] = useState("");
   const [telegramLink, setTelegramLink] = useState("");
   const [savingLinks, setSavingLinks] = useState(false);
@@ -34,9 +40,42 @@ export default function AdminDashboard() {
   const [sendingNotif, setSendingNotif] = useState(false);
 
   useEffect(() => {
-    fetchLinks();
-    fetchNotifications();
+    const unsub = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setLoadingAuth(false);
+      if (currentUser) {
+        fetchLinks();
+        fetchNotifications();
+      }
+    });
+    return () => unsub();
   }, []);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await signInWithEmailAndPassword(auth, loginEmail, loginPassword);
+    } catch (error) {
+      alert("Invalid email or password");
+    }
+  };
+
+  const handleLogout = () => {
+    signOut(auth);
+  };
+
+  const requirePassword = async () => {
+    if (!user || !user.email) return false;
+    const pwd = window.prompt("Enter admin password to confirm changes:");
+    if (!pwd) return false;
+    try {
+      await signInWithEmailAndPassword(auth, user.email, pwd);
+      return true;
+    } catch (e) {
+      alert("Incorrect password!");
+      return false;
+    }
+  };
 
   const fetchLinks = async () => {
     try {
@@ -52,6 +91,9 @@ export default function AdminDashboard() {
   };
 
   const saveLinks = async () => {
+    const isVerified = await requirePassword();
+    if (!isVerified) return;
+
     setSavingLinks(true);
     try {
       await setDoc(
@@ -88,6 +130,10 @@ export default function AdminDashboard() {
   const sendNotification = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newNotifTitle || !newNotifBody) return;
+    
+    const isVerified = await requirePassword();
+    if (!isVerified) return;
+
     setSendingNotif(true);
     try {
       await addDoc(collection(db, "global_notifications"), {
@@ -109,6 +155,10 @@ export default function AdminDashboard() {
 
   const deleteNotification = async (id: string) => {
     if (!confirm("Are you sure you want to delete this?")) return;
+    
+    const isVerified = await requirePassword();
+    if (!isVerified) return;
+
     try {
       await deleteDoc(doc(db, "global_notifications", id));
       fetchNotifications();
@@ -117,17 +167,71 @@ export default function AdminDashboard() {
     }
   };
 
+  if (loadingAuth) {
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center text-slate-100">
+        Loading...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center text-slate-100 font-sans p-6 md:p-12">
+        <form onSubmit={handleLogin} className="bg-slate-800 rounded-2xl border border-slate-700 p-8 shadow-xl max-w-sm w-full">
+          <h2 className="text-2xl font-bold text-white mb-6 text-center text-yellow-500">
+            Admin Login
+          </h2>
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-1.5">Email</label>
+              <input
+                type="email"
+                required
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                className="w-full bg-slate-900 border border-slate-600 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-yellow-500 transition-all text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-1.5">Password</label>
+              <input
+                type="password"
+                required
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                className="w-full bg-slate-900 border border-slate-600 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-yellow-500 transition-all text-slate-100"
+              />
+            </div>
+            <button
+              type="submit"
+              className="w-full py-3.5 px-4 bg-yellow-600 hover:bg-yellow-500 text-white font-bold rounded-xl shadow-lg transition-all mt-6"
+            >
+              Sign In
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100 font-sans p-6 md:p-12">
       <div className="max-w-5xl mx-auto space-y-12">
-        <header className="border-b border-yellow-600/30 pb-6 mb-8">
-          <h1 className="text-3xl md:text-4xl font-bold tracking-tight text-white flex items-center">
-            <span className="text-yellow-500 mr-3">Buffalo Gaming</span> Admin
-            Panel
-          </h1>
-          <p className="text-slate-400 mt-2">
-            Manage your app links and notifications natively.
-          </p>
+        <header className="border-b border-yellow-600/30 pb-6 mb-8 flex justify-between items-center">
+          <div>
+            <h1 className="text-3xl md:text-4xl font-bold tracking-tight text-white flex items-center">
+              <span className="text-yellow-500 mr-3">Buffalo Gaming</span> Admin
+              Panel
+            </h1>
+            <p className="text-slate-400 mt-2">
+              Manage your app links and notifications natively.
+            </p>
+          </div>
+          <button onClick={handleLogout} className="flex items-center space-x-2 text-slate-400 hover:text-white transition-colors">
+            <LogOut size={20} />
+            <span>Logout</span>
+          </button>
         </header>
 
         <div className="grid md:grid-cols-2 gap-8">
